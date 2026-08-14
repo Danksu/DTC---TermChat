@@ -4,7 +4,7 @@ use twilight_gateway::{Event, EventTypeFlags, Intents, Shard, ShardId, StreamExt
 
 #[derive(Debug)]
 pub enum GatewayEvent {
-    Discord(Event),
+    Discord(Box<Event>),
     ConnectionLost(String),
 }
 
@@ -28,7 +28,11 @@ impl DiscordGateway {
         while let Some(result) = self.shard.next_event(EventTypeFlags::all()).await {
             match result {
                 Ok(event) => {
-                    if sender.send(GatewayEvent::Discord(event)).await.is_err() {
+                    if sender
+                        .send(GatewayEvent::Discord(Box::new(event)))
+                        .await
+                        .is_err()
+                    {
                         break;
                     }
                 }

@@ -7,6 +7,7 @@ use crate::{
     session::Session,
     unicode::normalize_for_terminal,
 };
+use anyhow::{Context, Result};
 use chrono::{Duration, Local};
 use std::time::{Duration as StdDuration, Instant};
 
@@ -19,11 +20,12 @@ pub struct App {
     pub typing_started: Option<Instant>,
     pub pending_edit: Option<String>,
     pub last_message_sent: Option<String>,
+    pub history_cursor: Option<usize>,
 }
 
 impl App {
-    pub fn new() -> Self {
-        let config = Config::load().unwrap_or_default();
+    pub fn new() -> Result<Self> {
+        let config = Config::load().context("não foi possível carregar a configuração do DTC")?;
         let mut session = Session::mock();
         session.favorites = config.favorites.clone();
         session.input_history = config.history.clone();
@@ -36,13 +38,15 @@ impl App {
             typing_started: None,
             pending_edit: None,
             last_message_sent: None,
+            history_cursor: None,
         };
         app.refresh_messages();
-        app
+        Ok(app)
     }
 
     pub fn submit(&mut self) {
         let raw = std::mem::take(&mut self.input);
+        self.history_cursor = None;
         if raw.is_empty() {
             return;
         }
@@ -52,8 +56,11 @@ impl App {
             self.session.input_history.drain(..excess);
         }
         self.config.history = self.session.input_history.clone();
-        let _ = self.config.save();
+        let persistence_error = self.config.save().err();
         self.execute(parse_input(&raw), raw);
+        if let Some(error) = persistence_error {
+            self.set_status(format!("Não foi possível salvar o histórico: {error}"));
+        }
     }
 
     pub fn execute(&mut self, action: InputAction, raw: String) {
@@ -125,7 +132,7 @@ impl App {
                     message.content = text;
                     message.edited = true;
                     self.session.rebuild_message_map();
-                    self.set_status(format!("Mensagem {target} editada."));
+                    self.set_status(format!("Mensagem {target} editada localmente (modo mock)."));
                     self.refresh_messages();
                 }
             } else {
@@ -195,6 +202,7 @@ impl App {
             Command::Delete(hex) => self.delete_message(&hex),
             Command::Reply(hex) => self.start_reply(&hex),
             Command::React { hex, choice } => self.react(&hex, choice),
+            Command::Invalid(error) => self.set_status(error),
             Command::Unknown(value) => {
                 self.set_status(format!("Comando inválido: !{value}. Use !help."))
             }
@@ -345,8 +353,7 @@ impl App {
                         self.session.favorites.push(favorite);
                     }
                     self.config.favorites = self.session.favorites.clone();
-                    let _ = self.config.save();
-                    self.set_status("Favorito adicionado.".into());
+                    self.persist_config("Favorito adicionado.");
                 }
             }
             FavoriteAction::Remove(value) => match value
@@ -357,8 +364,7 @@ impl App {
                 Some(index) if index < self.session.favorites.len() => {
                     self.session.favorites.remove(index);
                     self.config.favorites = self.session.favorites.clone();
-                    let _ = self.config.save();
-                    self.set_status("Favorito removido.".into());
+                    self.persist_config("Favorito removido.");
                 }
                 _ => self.set_status("Favorito inválido. Use !fav para listar favoritos.".into()),
             },
@@ -369,10 +375,14 @@ impl App {
                 .and_then(|index| self.session.favorites.get(index).cloned())
             {
                 Some(favorite) => {
-                    let _ = self.session.select_guild(&favorite.guild_name);
-                    let _ = self.session.select_channel(&favorite.channel_name);
-                    self.view_override = None;
-                    self.refresh_messages();
+                    if let Err(error) = self.session.select_guild(&favorite.guild_name) {
+                        self.set_status(format!("Favorito inválido: {error}"));
+                    } else if let Err(error) = self.session.select_channel(&favorite.channel_name) {
+                        self.set_status(format!("Favorito inválido: {error}"));
+                    } else {
+                        self.view_override = None;
+                        self.refresh_messages();
+                    }
                 }
                 None => {
                     self.set_status("Favorito inválido. Use !fav para listar favoritos.".into())
@@ -405,8 +415,7 @@ impl App {
                         channel_name: channel.name,
                     });
                     self.config.favorites = self.session.favorites.clone();
-                    let _ = self.config.save();
-                    self.set_status("Favorito adicionado.".into());
+                    self.persist_config("Favorito adicionado.");
                 } else {
                     self.set_status("Servidor ou canal não encontrado.".into());
                 }
@@ -574,11 +583,15 @@ impl App {
             self.set_status(format!("Mensagem {hex} não encontrada."));
             return;
         };
-        let messages = self.session.visible_messages_mut();
+        let Some(messages) = self.session.visible_messages_mut() else {
+            self.set_status("Nenhum contexto de mensagem selecionado.".into());
+            return;
+        };
         if let Some(index) = messages.iter().position(|message| message.id == id) {
             messages.remove(index);
             self.session.rebuild_message_map();
             self.refresh_messages();
+            self.set_status(format!("Mensagem {hex} removida localmente (modo mock)."));
         } else {
             self.set_status(format!("Mensagem {hex} não encontrada."));
         }
@@ -594,7 +607,7 @@ impl App {
         }
         self.session.reply_target = Some(hex.to_ascii_uppercase());
         self.set_status(format!(
-            "Próxima mensagem responderá a {}.",
+            "Próxima mensagem responderá a {} (modo mock).",
             hex.to_ascii_uppercase()
         ));
     }
@@ -609,7 +622,7 @@ impl App {
         }
         match choice {
             Some(value) if (1..=5).contains(&value) => self.set_status(format!(
-                "Reação {} adicionada à mensagem {}.",
+                "Reação {} apenas simulada para a mensagem {} (modo mock).",
                 value,
                 hex.to_ascii_uppercase()
             )),
@@ -621,6 +634,15 @@ impl App {
                 "4 [heart]".into(),
                 "5 [question]".into(),
             ]),
+        }
+    }
+
+    fn persist_config(&mut self, success: &str) {
+        match self.config.save() {
+            Ok(()) => self.set_status(success.to_string()),
+            Err(error) => {
+                self.set_status(format!("Não foi possível salvar a configuração: {error}"))
+            }
         }
     }
 
@@ -728,12 +750,29 @@ impl App {
         if self.session.input_history.is_empty() {
             return;
         }
-        let index = self.session.input_history.len().saturating_sub(1);
-        self.input = self.session.input_history[index].clone();
+        let next = self
+            .history_cursor
+            .map(|index| index.saturating_sub(1))
+            .unwrap_or_else(|| self.session.input_history.len() - 1);
+        self.history_cursor = Some(next);
+        self.input = self.session.input_history[next].clone();
     }
 
     pub fn history_down(&mut self) {
-        self.input.clear();
+        let Some(index) = self.history_cursor else {
+            self.input.clear();
+            return;
+        };
+        if let Some(next) = index
+            .checked_add(1)
+            .filter(|next| *next < self.session.input_history.len())
+        {
+            self.history_cursor = Some(next);
+            self.input = self.session.input_history[next].clone();
+        } else {
+            self.history_cursor = None;
+            self.input.clear();
+        }
     }
 
     pub fn autocomplete(&mut self) {
@@ -878,4 +917,39 @@ fn help_lines() -> Vec<String> {
     .into_iter()
     .map(str::to_string)
     .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::App;
+    use crate::{cache::Cache, config::Config, session::Session};
+
+    fn test_app() -> App {
+        App {
+            session: Session::mock(),
+            cache: Cache::default(),
+            config: Config::default(),
+            input: String::new(),
+            view_override: None,
+            typing_started: None,
+            pending_edit: None,
+            last_message_sent: None,
+            history_cursor: None,
+        }
+    }
+
+    #[test]
+    fn command_history_moves_up_and_down() {
+        let mut app = test_app();
+        app.session.input_history = vec!["um".into(), "dois".into(), "três".into()];
+
+        app.history_up();
+        assert_eq!(app.input, "três");
+        app.history_up();
+        assert_eq!(app.input, "dois");
+        app.history_down();
+        assert_eq!(app.input, "três");
+        app.history_down();
+        assert!(app.input.is_empty());
+    }
 }

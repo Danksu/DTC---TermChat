@@ -8,7 +8,9 @@
 
 A Fase 1 da especificação está implementada: estrutura Rust modular, parser com a regra universal do espaço, sessão mockada, referências hexadecimais temporárias, cabeçalho/área principal/rodapé, histórico de entrada, TAB básico, favoritos persistentes, tópicos, busca local, ações de mensagens e mensagens de erro amigáveis.
 
-A camada de integração real utiliza `twilight-gateway`, `twilight-http` e `twilight-model` e está compilando separadamente. O fluxo da TUI ainda inicia em modo mock para permitir validação sem exigir um token real ou conexão durante testes automatizados.
+A camada de integração real utiliza `twilight-gateway`, `twilight-http` e `twilight-model` e está compilando separadamente. O fluxo da TUI ainda inicia em modo mock para permitir validação sem exigir um token real ou conexão durante testes automatizados. As ações remotas e o consumo de eventos ainda pertencem à próxima fase e não são apresentadas como concluídas.
+
+A auditoria de segurança, arquitetura e qualidade está registrada em [`AUDIT_REPORT.md`](AUDIT_REPORT.md). Entre as correções estão a rejeição de comandos malformados, tratamento de configuração inválida, persistência observável, eliminação de `panic!` operacional, histórico com cursor, IDs locais monotônicos, restauração RAII do terminal e atualização do Ratatui para `0.30.2`.
 
 ## Requisitos
 
@@ -51,9 +53,11 @@ Tokens não são impressos em logs, não entram no histórico de comandos e, qua
 cargo fmt --all
 cargo check
 cargo test
+cargo clippy --all-targets --all-features -- -D warnings
+cargo audit
 cargo build --release
 ```
 
 ## Estrutura
 
-A separação de responsabilidades segue a especificação: `parser` transforma texto em ações; `session`, `cache` e `models` representam o estado; `ui` desenha a TUI; `discord` contém os clientes Gateway/REST; `config` cuida da persistência; e `markdown`/`unicode` tratam a apresentação.
+A separação de responsabilidades segue a especificação: `parser` transforma texto em ações; `session`, `cache` e `models` representam o estado; `ui` desenha a TUI; `discord` contém os clientes Gateway/REST; `config` cuida da persistência; e `markdown`/`unicode` tratam a apresentação. O núcleo é exportado por `src/lib.rs`, enquanto `src/main.rs` permanece como entrypoint mínimo.

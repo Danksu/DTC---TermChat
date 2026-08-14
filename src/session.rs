@@ -19,8 +19,8 @@ pub struct Session {
     pub scroll: usize,
     pub typing: bool,
     pub status: Option<String>,
-    pub view_lines: Vec<String>,
     pub reply_target: Option<String>,
+    next_local_message_id: u64,
 }
 
 impl Session {
@@ -126,6 +126,7 @@ impl Session {
                     role: Some("Bot".into()),
                 },
             ],
+            next_local_message_id: 1,
             ..Self::default()
         };
         session.bot_name = "RennerBot".into();
@@ -261,15 +262,20 @@ impl Session {
         author_name: &str,
         content: String,
     ) -> Result<(), String> {
+        let can_send = self
+            .current_channel()
+            .ok_or_else(|| "Nenhum canal selecionado.".to_string())?
+            .can_send;
+        if !can_send {
+            return Err("Você não pode enviar mensagens neste canal.".into());
+        }
         let reply_to = self.reply_target.take();
+        let id = format!("local-{}", self.next_local_message_id);
+        self.next_local_message_id = self.next_local_message_id.saturating_add(1);
         let channel = self
             .current_channel_mut()
             .ok_or_else(|| "Nenhum canal selecionado.".to_string())?;
-        if !channel.can_send {
-            return Err("Você não pode enviar mensagens neste canal.".into());
-        }
         let now = Local::now();
-        let id = format!("local-{}", channel.messages.len() + 1);
         channel.messages.push(Message {
             id,
             author_id: author_id.into(),
@@ -289,7 +295,9 @@ impl Session {
     pub fn rebuild_message_map(&mut self) {
         self.message_map.clear();
         let pairs: Vec<(String, String)> = {
-            let messages = self.visible_messages_mut();
+            let Some(messages) = self.visible_messages_mut() else {
+                return;
+            };
             messages
                 .iter_mut()
                 .enumerate()
@@ -316,21 +324,26 @@ impl Session {
             .unwrap_or_default()
     }
 
-    pub fn visible_messages_mut(&mut self) -> &mut Vec<Message> {
-        if let (Some(guild_index), Some(channel_index)) = (self.current_guild, self.current_channel)
-        {
-            if let Some(topic_index) = self.current_topic {
-                return &mut self.guilds[guild_index].channels[channel_index].topics[topic_index]
-                    .messages;
-            }
-            return &mut self.guilds[guild_index].channels[channel_index].messages;
+    pub fn visible_messages_mut(&mut self) -> Option<&mut Vec<Message>> {
+        let (Some(guild_index), Some(channel_index)) = (self.current_guild, self.current_channel)
+        else {
+            return None;
+        };
+        let topic_index = self.current_topic;
+        let guild = self.guilds.get_mut(guild_index)?;
+        let channel = guild.channels.get_mut(channel_index)?;
+        if let Some(topic_index) = topic_index {
+            return channel
+                .topics
+                .get_mut(topic_index)
+                .map(|topic| &mut topic.messages);
         }
-        panic!("sessão sem contexto de mensagem")
+        Some(&mut channel.messages)
     }
 
     pub fn message_mut_by_hex(&mut self, hex: &str) -> Option<&mut Message> {
         let id = self.message_map.get(&hex.to_ascii_uppercase())?.clone();
-        self.visible_messages_mut()
+        self.visible_messages_mut()?
             .iter_mut()
             .find(|message| message.id == id)
     }
@@ -419,5 +432,58 @@ fn message_with_attachment(
         }],
         hex: None,
         created_at: Some(now),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Session;
+
+    #[test]
+    fn missing_message_context_is_safe() {
+        let mut session = Session::default();
+        session.rebuild_message_map();
+        assert!(session.visible_messages_mut().is_none());
+        assert!(session.message_map.is_empty());
+    }
+
+    #[test]
+    fn reply_target_survives_permission_failure() {
+        let mut session = Session::mock();
+        session
+            .select_channel("2")
+            .expect("mock channel must exist");
+        session.reply_target = Some("01".into());
+        let result = session.add_message("bot", "RennerBot", "não deve enviar".into());
+        assert!(result.is_err());
+        assert_eq!(session.reply_target.as_deref(), Some("01"));
+    }
+
+    #[test]
+    fn local_message_ids_do_not_reuse_deleted_ids() {
+        let mut session = Session::mock();
+        session
+            .add_message("bot", "RennerBot", "primeira".into())
+            .unwrap();
+        let first_id = session
+            .visible_messages()
+            .last()
+            .expect("message exists")
+            .id
+            .clone();
+        session
+            .visible_messages_mut()
+            .expect("context exists")
+            .pop();
+        session
+            .add_message("bot", "RennerBot", "segunda".into())
+            .unwrap();
+        let second_id = session
+            .visible_messages()
+            .last()
+            .expect("message exists")
+            .id
+            .clone();
+        assert_ne!(first_id, second_id);
     }
 }

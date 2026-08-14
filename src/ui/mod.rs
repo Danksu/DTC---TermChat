@@ -14,21 +14,31 @@ use ratatui::{
 };
 use std::{io, time::Duration};
 
+struct TerminalGuard;
+
+impl Drop for TerminalGuard {
+    fn drop(&mut self) {
+        let _ = disable_raw_mode();
+        let _ = execute!(io::stdout(), LeaveAlternateScreen);
+    }
+}
+
 pub fn run(mut app: App) -> anyhow::Result<()> {
     enable_raw_mode()?;
+    let _guard = TerminalGuard;
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen)?;
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
     let result = run_loop(&mut terminal, &mut app);
-    disable_raw_mode()?;
-    execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
-    terminal.show_cursor()?;
-    result
+    let cursor_result = terminal.show_cursor();
+    result?;
+    cursor_result?;
+    Ok(())
 }
 
-fn run_loop<B: ratatui::backend::Backend>(
-    terminal: &mut Terminal<B>,
+fn run_loop(
+    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     app: &mut App,
 ) -> anyhow::Result<()> {
     loop {
@@ -53,8 +63,12 @@ fn handle_key(app: &mut App, key: KeyEvent) -> bool {
         KeyCode::Enter => app.submit(),
         KeyCode::Backspace => {
             app.input.pop();
+            app.history_cursor = None;
         }
-        KeyCode::Char(character) => app.input.push(character),
+        KeyCode::Char(character) => {
+            app.input.push(character);
+            app.history_cursor = None;
+        }
         KeyCode::Tab => app.autocomplete(),
         KeyCode::Up => app.history_up(),
         KeyCode::Down => app.history_down(),

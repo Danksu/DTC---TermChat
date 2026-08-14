@@ -1,6 +1,5 @@
 use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Guild {
@@ -67,5 +66,3 @@ pub struct Favorite {
     pub guild_name: String,
     pub channel_name: String,
 }
-
-pub type MessageMap = HashMap<String, String>;

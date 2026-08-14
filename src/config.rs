@@ -1,7 +1,10 @@
 use crate::models::Favorite;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Config {
@@ -39,20 +42,22 @@ impl Config {
             toml::to_string_pretty(self).context("não foi possível serializar a configuração")?;
         fs::write(&path, content)
             .with_context(|| format!("não foi possível salvar {}", path.display()))?;
-        set_private_permissions(&path);
+        set_private_permissions(&path)?;
         Ok(())
     }
 }
 
 #[cfg(unix)]
-fn set_private_permissions(path: &PathBuf) {
+fn set_private_permissions(path: &Path) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
-    if let Ok(metadata) = fs::metadata(path) {
-        let mut permissions = metadata.permissions();
-        permissions.set_mode(0o600);
-        let _ = fs::set_permissions(path, permissions);
-    }
+    let metadata = fs::metadata(path)?;
+    let mut permissions = metadata.permissions();
+    permissions.set_mode(0o600);
+    fs::set_permissions(path, permissions)?;
+    Ok(())
 }
 
 #[cfg(not(unix))]
-fn set_private_permissions(_path: &PathBuf) {}
+fn set_private_permissions(_path: &Path) -> Result<()> {
+    Ok(())
+}

@@ -206,8 +206,11 @@ fn parse_favorite(args: &[&str]) -> Command {
         [value] if value.starts_with('>') && value.len() > 1 => {
             Command::Favorites(FavoriteAction::Enter(value[1..].to_string()))
         }
-        ["+", rest @ ..] if !rest.is_empty() => {
-            Command::Favorites(FavoriteAction::AddExplicit(rest.join(" ")))
+        ["+", guild, channel] => {
+            Command::Favorites(FavoriteAction::AddExplicit(format!("{guild} {channel}")))
+        }
+        ["+", ..] => {
+            Command::Invalid("Uso: !fav + GUILD #CHANNEL (sem argumentos extras)".to_string())
         }
         _ => Command::Invalid(
             "Uso: !fav, !fav +, !fav + GUILD #CHANNEL, !fav - N ou !fav >N".to_string(),
@@ -300,6 +303,10 @@ mod tests {
         ));
         assert!(matches!(
             parse_input("!fav nonsense"),
+            InputAction::Command(Command::Invalid(_))
+        ));
+        assert!(matches!(
+            parse_input("!fav + RPG #geral extra"),
             InputAction::Command(Command::Invalid(_))
         ));
         assert!(matches!(

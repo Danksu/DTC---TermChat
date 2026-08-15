@@ -312,16 +312,17 @@ impl Session {
     }
 
     pub fn visible_messages(&self) -> Vec<&Message> {
+        let Some(channel) = self.current_channel() else {
+            return Vec::new();
+        };
         if let Some(topic_index) = self.current_topic {
-            if let Some(channel) = self.current_channel() {
-                if let Some(topic) = channel.topics.get(topic_index) {
-                    return topic.messages.iter().collect();
-                }
-            }
+            return channel
+                .topics
+                .get(topic_index)
+                .map(|topic| topic.messages.iter().collect())
+                .unwrap_or_default();
         }
-        self.current_channel()
-            .map(|channel| channel.messages.iter().collect())
-            .unwrap_or_default()
+        channel.messages.iter().collect()
     }
 
     pub fn visible_messages_mut(&mut self) -> Option<&mut Vec<Message>> {
@@ -457,6 +458,14 @@ mod tests {
         let result = session.add_message("bot", "RennerBot", "não deve enviar".into());
         assert!(result.is_err());
         assert_eq!(session.reply_target.as_deref(), Some("01"));
+    }
+
+    #[test]
+    fn invalid_topic_context_does_not_fall_back_to_channel_messages() {
+        let mut session = Session::mock();
+        session.current_topic = Some(usize::MAX);
+        assert!(session.visible_messages().is_empty());
+        assert!(session.visible_messages_mut().is_none());
     }
 
     #[test]

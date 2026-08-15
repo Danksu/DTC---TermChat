@@ -38,14 +38,14 @@ A sessão mockada começa em `RPG > geral`. Digite comandos e pressione Enter. `
 | Favoritos | `!fav`, `!fav +`, `!fav - 1`, `!fav >1` |
 | Mensagens | `!edit HEX`, `!delete HEX`, `!reply HEX`, `!react HEX [N]`, `!raw HEX` |
 | Utilidades | `!help`, `!att`, `!history`, `!clear`, `!up`, `!down` |
-| Pesquisa | `??? texto from:nome in:canal` |
+| Pesquisa | `??? texto from:nome in:canal` (os filtros `before`, `after` e `has` ainda informam que não estão implementados no mock) |
 | Digitação | `;` |
 
 Linhas iniciadas por um espaço removem exatamente esse primeiro espaço e são enviadas como mensagens literais. Assim, ` >geral` envia `>geral` como texto em vez de navegar.
 
 ## Segurança
 
-Tokens não são impressos em logs, não entram no histórico de comandos e, quando persistidos pela configuração, o arquivo é criado no diretório de configuração do usuário com permissões privadas em sistemas Unix.
+Tokens não são impressos em logs, não entram no histórico de comandos e, quando persistidos pela configuração, o arquivo é criado no diretório de configuração do usuário com permissões privadas em sistemas Unix. Conteúdo textual externo passa por remoção de sequências de controle do terminal antes da estilização Markdown.
 
 ## Verificação
 

@@ -7,7 +7,7 @@
 
 O estado inicial era uma fundação compilável da Fase 1, deliberadamente iniciada em modo mock, com a camada Twilight ainda isolada e não conectada ao fluxo da TUI. A linha de base compilava e possuía três testes de parser, mas apresentava warnings, tratamento silencioso de falhas de configuração e persistência, um `panic!` em estado inválido, validação permissiva de comandos, navegação de histórico incompleta, risco de colisão de IDs locais após exclusões e múltiplos arquivos vazios que simulavam módulos não utilizados.
 
-As correções foram incrementais. O parser agora rejeita argumentos ausentes, inválidos e subcomandos malformados; a configuração inválida não é mais convertida silenciosamente em defaults; falhas de persistência são exibidas; a sessão não entra em panic quando falta contexto; alvos de resposta não são consumidos quando uma operação falha por permissão; IDs locais não são reutilizados; o histórico possui cursor real; a restauração do terminal usa RAII; o núcleo foi separado em biblioteca e binário; os arquivos-placeholder vazios foram removidos; e o Ratatui foi atualizado para `0.30.2`, eliminando as advisories transitivas encontradas no lockfile anterior.
+As correções foram incrementais. O parser agora rejeita argumentos ausentes, inválidos e subcomandos malformados; a configuração inválida não é mais convertida silenciosamente em defaults; falhas de persistência são exibidas; a sessão não entra em panic quando falta contexto; alvos de resposta não são consumidos quando uma operação falha por permissão; IDs locais não são reutilizados; o histórico possui cursor real; a restauração do terminal usa RAII; o núcleo foi separado em biblioteca e binário; os arquivos-placeholder vazios foram removidos; a saída externa recebe sanitização de controles de terminal; e o Ratatui foi atualizado para `0.30.2`, eliminando as advisories transitivas encontradas no lockfile anterior.
 
 > **Conclusão:** a fundação ficou mais segura, testável e previsível. A integração real com Discord continua explicitamente não concluída: a aplicação ainda inicia em modo mock e as operações `!edit`, `!delete`, `!reply`, `!react` e `!conv` não estão ligadas ao REST na TUI. Essa limitação já existia e permanece registrada para a próxima fase, em vez de ser apresentada como funcionalidade pronta.
 
@@ -31,10 +31,16 @@ As correções foram incrementais. O parser agora rejeita argumentos ausentes, i
 | P2 | `!reply` consumia o alvo antes da validação de permissão. | `reply_target.take()` ocorria antes de confirmar envio. | A permissão é verificada primeiro; o alvo só é consumido após a validação. | Teste `reply_target_survives_permission_failure` passou. |
 | P2 | IDs locais eram derivados de `messages.len() + 1`. | Excluir a última mensagem permitia reutilizar um ID lógico. | Adicionado contador monotônico de IDs locais na sessão. | Teste `local_message_ids_do_not_reuse_deleted_ids` passou. |
 | P2 | Navegação de favoritos ignorava erros de seleção. | Resultados de `select_guild` e `select_channel` eram descartados. | A navegação agora é sequencial e transacional do ponto de vista da UI, reportando a falha. | Check, testes e revisão de diff passaram. |
-| P3 | Setas de histórico não navegavam de fato: `Up` sempre ia ao último e `Down` apenas limpava. | Não havia cursor persistente de histórico. | Adicionado `history_cursor`, com navegação para cima/baixo e reset ao editar a entrada. | Implementação revisada; ainda falta teste automatizado específico de `App`. |
+| P3 | Setas de histórico não navegavam de fato: `Up` sempre ia ao último e `Down` apenas limpava. | Não havia cursor persistente de histórico. | Adicionado `history_cursor`, com navegação para cima/baixo e reset ao editar a entrada. | Teste `command_history_moves_up_and_down` passou. |
+| P2 | `visible_messages` caía silenciosamente nas mensagens do canal quando o índice de tópico era inválido, enquanto a API mutável retornava `None`. | Fallback inconsistente entre leitura e mutação. | Contexto de tópico inválido agora resulta em lista vazia, sem mostrar ou mapear mensagens do canal errado. | Teste `invalid_topic_context_does_not_fall_back_to_channel_messages` passou. |
+| P2 | `!fav + GUILD #CHANNEL extra` aceitava e descartava argumentos extras. | O parser juntava todos os tokens e a aplicação usava somente os dois primeiros. | A aridade agora é estrita; argumentos extras produzem `Command::Invalid`. | Novo caso em `malformed_commands_are_rejected` passou. |
+| P2 | `!perms` afirmava permissões genéricas como `OK` mesmo em sessão mockada e canal somente leitura. | Saída hardcoded sem fonte de verdade suficiente. | A saída agora marca capacidades como `SIMULADO`, `SIMULADAS` ou `(mock)` e deriva envio/criação do campo disponível. | Revisão estática; não há autorização real no mock. |
+| P2 | `src/discord/events.rs` era um classificador heurístico não utilizado, baseado em `Debug` de eventos. | Código plausível, mas sem contrato tipado nem consumidor. | Arquivo e declaração de módulo foram removidos para não sugerir maturidade inexistente na integração. | `cargo check`, testes e Clippy passaram após a remoção. |
 | P2 | Arquivos vazios de módulos não referenciados permaneciam no repositório. | O scaffold inicial criou caminhos sem implementação nem declaração de módulo. | Removidos arquivos vazios de `commands`, `models`, `parser`, `ui`, `markdown` e `unicode`; o código efetivo permanece nos módulos utilizados. | `find src -type f -empty` não retornou arquivos. |
 | P2 | O evento Twilight tinha variante grande inline. | `GatewayEvent::Discord(Event)` armazenava um evento grande diretamente no enum. | Alterado para `GatewayEvent::Discord(Box<Event>)`. | `cargo clippy --all-targets --all-features -- -D warnings` passou. |
 | P2 | O binário e os módulos compartilhavam uma árvore privada, gerando warnings de código morto. | Não havia `lib.rs`; o núcleo era compilado apenas como detalhes do binário. | Adicionado `src/lib.rs`; `main.rs` virou entrypoint mínimo que consome a biblioteca. | Check, testes e Clippy passaram sem warnings. |
+| P2 | Conteúdo externo podia carregar sequências ANSI/OSC diretamente para a renderização textual. | `render_markdown` preservava controles recebidos antes de aplicar estilos. | Controles de terminal externos agora são removidos; ANSI é produzido apenas pela própria estilização Markdown. | Teste `strips_external_terminal_escape_sequences` passou. |
+| P3 | Falha ao inicializar logging era descartada com `.ok()`. | O entrypoint não informava por que observabilidade poderia estar indisponível. | A falha agora é reportada em `stderr` sem impedir o início. | Check, testes e Clippy passaram. |
 
 ## Segurança
 
@@ -70,9 +76,9 @@ Não há benchmark antes/depois. Portanto, nenhuma melhoria numérica de CPU, me
 
 ## Bugs e regressões cobertos por teste
 
-Os testes de parser cobrem escape universal, prefixos oficiais, filtros de pesquisa e comandos malformados. Os testes de sessão cobrem ausência de contexto, preservação do alvo de resposta após falha de permissão e não reutilização de IDs locais após remoção. O conjunto final possui **8 testes unitários aprovados**.
+Os testes de parser cobrem escape universal, prefixos oficiais, filtros de pesquisa, aridade e comandos malformados. Os testes de sessão cobrem ausência de contexto, preservação do alvo de resposta após falha de permissão, contexto de tópico inválido e não reutilização de IDs locais após remoção. O teste de aplicação cobre histórico, filtros ainda não implementados e rotulagem de permissões mockadas. Os testes Markdown cobrem sanitização de terminal e estilização. O conjunto final possui **13 testes unitários aprovados**.
 
-Ainda não há testes automatizados para o loop de eventos da TUI, persistência em filesystem com permissões reais, REST/Gateway contra Discord, reconexão, rate limits, markdown aninhado ou redimensionamento visual.
+Ainda não há testes automatizados para o loop de eventos da TUI, persistência em filesystem com permissões reais, REST/Gateway contra Discord, reconexão, rate limits, busca temporal real, Markdown aninhado ou redimensionamento visual.
 
 ## UI/UX
 
@@ -85,8 +91,8 @@ O terminal continua sendo um componente interativo que não foi validado visualm
 | Tipo | Alterações relevantes |
 | --- | --- |
 | **ADDED** | `src/lib.rs`, `AUDIT_REPORT.md`. |
-| **MODIFIED** | `Cargo.toml`, `Cargo.lock`, `src/app.rs`, `src/cache.rs`, `src/config.rs`, `src/discord/gateway.rs`, `src/main.rs`, `src/models/mod.rs`, `src/parser/mod.rs`, `src/session.rs`, `src/ui/mod.rs`. |
-| **REMOVED** | Arquivos vazios e não referenciados em `src/commands`, `src/markdown`, `src/models`, `src/parser`, `src/ui` e `src/unicode`. |
+| **MODIFIED** | `Cargo.toml`, `Cargo.lock`, `src/app.rs`, `src/cache.rs`, `src/config.rs`, `src/discord/gateway.rs`, `src/discord/mod.rs`, `src/main.rs`, `src/markdown/mod.rs`, `src/models/mod.rs`, `src/parser/mod.rs`, `src/session.rs`, `src/ui/mod.rs`. |
+| **REMOVED** | `src/discord/events.rs`, o classificador heurístico não utilizado, e arquivos vazios e não referenciados em `src/commands`, `src/markdown`, `src/models`, `src/parser`, `src/ui` e `src/unicode`. |
 | **RENAMED** | Nenhum. |
 
 ## Validação final
@@ -96,7 +102,7 @@ O terminal continua sendo um componente interativo que não foi validado visualm
 | `cargo fmt --all` | PASS nas rodadas executadas. |
 | `cargo fmt --all -- --check` | PASS após o relatório final. |
 | `cargo check` | PASS após as alterações. |
-| `cargo test` | PASS — 8 testes unitários. |
+| `cargo test` | PASS — 13 testes unitários. |
 | `cargo clippy --all-targets --all-features -- -D warnings` | PASS após a separação biblioteca/binário. |
 | `cargo audit` | PASS — 0 advisories listadas no lockfile final. |
 | Integração Discord real | NOT_RUN — requer token e servidor autorizados. |
@@ -121,7 +127,7 @@ A principal decisão potencialmente incompleta foi corrigir e documentar a base 
 
 Também não foi possível provar melhoria quantitativa de performance: a alteração para `Box<Event>` é sustentada por diagnóstico do Clippy e por redução estrutural do tamanho do enum, mas não por benchmark. A auditoria de UX foi estática e funcional em código; não houve captura visual em terminais com larguras, fontes ou capacidades variadas.
 
-A cobertura de testes aumentou de 3 para 7, mas permanece concentrada em parser e sessão. O histórico foi corrigido por inspeção e não recebeu ainda um teste automatizado específico. A persistência agora falha de maneira observável, porém o comportamento foi validado apenas por compilação e revisão, não por um filesystem artificialmente read-only.
+A cobertura de testes aumentou de 3 para 13, mas permanece concentrada em parser, sessão, Markdown e pequenos fluxos de aplicação. A segunda auditoria encontrou uma inconsistência real no relatório: ele dizia 8 testes em uma seção e 7 em outra, além de afirmar que o histórico não tinha teste depois de o teste ter sido adicionado. Essa redação foi corrigida nesta revisão. A mesma auditoria encontrou um fallback inconsistente de tópico, argumentos extras descartados, permissões mockadas apresentadas como reais, um adaptador de eventos heurístico não utilizado, risco de ANSI externo e logging silencioso; todos esses pontos foram corrigidos ou removidos. A persistência agora falha de maneira observável, porém o comportamento foi validado apenas por compilação e revisão, não por um filesystem artificialmente read-only.
 
 ## Se eu fosse o atacante
 

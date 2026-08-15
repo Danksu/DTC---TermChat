@@ -347,13 +347,16 @@ impl App {
                         guild_name: guild.name.clone(),
                         channel_name: channel.name.clone(),
                     };
-                    if !self.session.favorites.iter().any(|item| {
+                    let already_exists = self.session.favorites.iter().any(|item| {
                         item.guild_id == favorite.guild_id && item.channel_id == favorite.channel_id
-                    }) {
+                    });
+                    if already_exists {
+                        self.set_status("Favorito já existe.".into());
+                    } else {
                         self.session.favorites.push(favorite);
+                        self.config.favorites = self.session.favorites.clone();
+                        self.persist_config("Favorito adicionado.");
                     }
-                    self.config.favorites = self.session.favorites.clone();
-                    self.persist_config("Favorito adicionado.");
                 }
             }
             FavoriteAction::Remove(value) => match value
@@ -408,14 +411,21 @@ impl App {
                     })
                     .cloned();
                 if let (Some(guild), Some(channel)) = (guild, channel) {
-                    self.session.favorites.push(Favorite {
+                    let favorite = Favorite {
                         guild_id: guild.id,
                         channel_id: channel.id,
                         guild_name: guild.name,
                         channel_name: channel.name,
-                    });
-                    self.config.favorites = self.session.favorites.clone();
-                    self.persist_config("Favorito adicionado.");
+                    };
+                    if self.session.favorites.iter().any(|item| {
+                        item.guild_id == favorite.guild_id && item.channel_id == favorite.channel_id
+                    }) {
+                        self.set_status("Favorito já existe.".into());
+                    } else {
+                        self.session.favorites.push(favorite);
+                        self.config.favorites = self.session.favorites.clone();
+                        self.persist_config("Favorito adicionado.");
+                    }
                 } else {
                     self.set_status("Servidor ou canal não encontrado.".into());
                 }
@@ -424,6 +434,19 @@ impl App {
     }
 
     fn search(&mut self, query: &str, filters: &[(String, String)]) {
+        let unsupported: Vec<&str> = filters
+            .iter()
+            .filter(|(key, _)| !matches!(key.as_str(), "from" | "in"))
+            .map(|(key, _)| key.as_str())
+            .collect();
+        if !unsupported.is_empty() {
+            self.set_status(format!(
+                "Filtros ainda não implementados no modo mock: {}.",
+                unsupported.join(", ")
+            ));
+            return;
+        }
+
         let terms: Vec<String> = query
             .split_whitespace()
             .filter(|part| !part.contains(':'))
@@ -498,15 +521,18 @@ impl App {
             .map(|channel| channel.can_send)
             .unwrap_or(false);
         self.show_lines(vec![
-            "Ler mensagens       OK".into(),
-            "Histórico            OK".into(),
+            "Ler mensagens       SIMULADO".into(),
+            "Histórico            SIMULADO".into(),
             format!(
-                "Enviar mensagens     {}",
+                "Enviar mensagens     {} (mock)",
                 if can_send { "OK" } else { "NÃO" }
             ),
-            "Anexos               NÃO".into(),
-            "Reações              OK".into(),
-            "Criar tópicos        OK".into(),
+            "Anexos               NÃO (mock)".into(),
+            "Reações              SIMULADAS".into(),
+            format!(
+                "Criar tópicos        {} (mock)",
+                if can_send { "OK" } else { "NÃO" }
+            ),
         ]);
     }
 
@@ -951,5 +977,56 @@ mod tests {
         assert_eq!(app.input, "três");
         app.history_down();
         assert!(app.input.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod audit_tests {
+    use super::App;
+    use crate::{
+        cache::Cache,
+        config::Config,
+        parser::{Command, InputAction},
+        session::Session,
+    };
+
+    fn test_app() -> App {
+        App {
+            session: Session::mock(),
+            cache: Cache::default(),
+            config: Config::default(),
+            input: String::new(),
+            view_override: None,
+            typing_started: None,
+            pending_edit: None,
+            last_message_sent: None,
+            history_cursor: None,
+        }
+    }
+
+    #[test]
+    fn unsupported_search_filters_are_explicit() {
+        let mut app = test_app();
+        app.execute(
+            InputAction::Command(Command::Search {
+                query: "erro before:ontem".into(),
+                filters: vec![("before".into(), "ontem".into())],
+            }),
+            "??? erro before:ontem".into(),
+        );
+        assert!(app
+            .session
+            .status
+            .as_deref()
+            .is_some_and(|status| status.contains("não implementados")));
+    }
+
+    #[test]
+    fn permissions_view_labels_mock_capabilities() {
+        let mut app = test_app();
+        app.execute(InputAction::Command(Command::Perms), "!perms".into());
+        let output = app.body_lines().join("\n");
+        assert!(output.contains("SIMULADO"));
+        assert!(output.contains("SIMULADAS"));
     }
 }
